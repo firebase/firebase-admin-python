@@ -43,7 +43,7 @@ install_requires = [
     'google-cloud-storage>=3.17.1',
     'pyjwt[crypto] >= 2.15.1',
     'cryptography >= 50.0.2',
-    'httpx[http2] == 0.28.1',
+    'httpx[http2] == 0.29.0',
 ]
 
 setup(

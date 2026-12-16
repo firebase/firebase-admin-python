@@ -624,6 +624,11 @@ class Query:
         # server-side ordering. See https://github.com/firebase/firebase-admin-python/issues/677
         if isinstance(result, (dict, list)) and self._order_by not in ('$priority', '$key'):
             return _Sorter(result, self._order_by).get()
+        if isinstance(result, dict) and not isinstance(result, collections.OrderedDict):
+            # The HTTP client decodes JSON into a plain dict. Convert it so
+            # dict results are always returned as an OrderedDict, as documented,
+            # while keeping the server-side key order.
+            return collections.OrderedDict(result)
         return result
 
 

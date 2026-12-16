@@ -959,12 +959,13 @@ class TestQuery:
         # match the server-side ordering.
         query = self.ref.order_by_key()
         query._client = mock.Mock()
-        query._client.body.return_value = collections.OrderedDict([
-            ('123', {'myValue': True}),
-            ('100001', {'myValue': True}),
-            ('100002', {'myValue': True}),
-            ('100003', {'myValue': True}),
-        ])
+        # A plain dict, as decoded from JSON by the HTTP client in production.
+        query._client.body.return_value = {
+            '123': {'myValue': True},
+            '100001': {'myValue': True},
+            '100002': {'myValue': True},
+            '100003': {'myValue': True},
+        }
         result = query.get()
         assert isinstance(result, collections.OrderedDict)
         assert list(result.keys()) == ['123', '100001', '100002', '100003']

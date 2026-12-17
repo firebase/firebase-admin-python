@@ -14,7 +14,9 @@
 
 """Tests for firebase_admin.firestore_async."""
 
+import asyncio
 import platform
+from unittest import mock
 
 import pytest
 
@@ -22,6 +24,9 @@ import firebase_admin
 from firebase_admin import credentials
 try:
     from firebase_admin import firestore_async
+    from google.api_core import grpc_helpers_async
+    from google.cloud import firestore as gcloud_firestore
+    from google.cloud.firestore_v1.types import firestore as firestore_pb
 except ImportError:
     pass
 from tests import testutils
@@ -165,3 +170,32 @@ class TestFirestoreAsync:
 
     def test_server_timestamp(self):
         assert firestore_async.SERVER_TIMESTAMP is not None # pylint: disable=no-member
+
+    def test_sends_metrics_header(self, monkeypatch):
+        monkeypatch.setenv('FIRESTORE_EMULATOR_HOST', '127.0.0.1:8080')
+        cred = credentials.Certificate(testutils.resource_filename('service_account.json'))
+        firebase_admin.initialize_app(cred)
+        client = firestore_async.client()
+
+        async def run():
+            transport = client._firestore_api.transport
+            response = grpc_helpers_async.FakeUnaryUnaryCall(firestore_pb.CommitResponse())
+            with mock.patch.object(
+                type(transport.commit), '__call__', return_value=response
+            ) as commit_call:
+                await client.document('users', 'alice').delete()
+            return dict(commit_call.call_args.kwargs['metadata'])
+
+        headers = asyncio.run(run())
+        tokens = headers['x-goog-api-client'].split()
+        expected_admin = f'fire-admin/{firebase_admin.__version__}'
+        assert tokens.count(expected_admin) == 1
+        assert sum(token.startswith('gl-python/') for token in tokens) == 1
+        assert f'gccl/{gcloud_firestore.__version__}' in tokens
+        assert any(token.startswith('gapic/') for token in tokens)
+        assert any(token.startswith('pb/') for token in tokens)
+        writer = client.bulk_writer()
+        try:
+            assert expected_admin in writer._client._client_info.to_user_agent().split()
+        finally:
+            writer.close()

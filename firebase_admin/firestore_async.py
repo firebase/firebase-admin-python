@@ -26,6 +26,7 @@ from firebase_admin import _utils
 try:
     from google.cloud import firestore
     from google.cloud.firestore_v1.base_client import DEFAULT_DATABASE
+    from firebase_admin import _firestore_utils  # pylint: disable=ungrouped-imports
     existing = globals().keys()
     for key, value in firestore.__dict__.items():
         if not key.startswith('_') and key not in existing:
@@ -86,7 +87,11 @@ class _FirestoreAsyncService:
                     'GOOGLE_CLOUD_PROJECT environment variable.')
 
             fs_client = firestore.AsyncClient(
-                credentials=credentials, project=project, database=database_id)
+                credentials=credentials,
+                project=project,
+                database=database_id,
+                client_info=_firestore_utils.build_client_info(),
+            )
             self._clients[database_id] = fs_client
 
         return self._clients[database_id]

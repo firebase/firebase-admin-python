@@ -59,6 +59,25 @@ ALGORITHM_NONE = 'none'
 # Emulator fake account
 AUTH_EMULATOR_EMAIL = 'firebase-auth-emulator@example.com'
 
+_METRICS_HEADER_KEY = 'x-goog-api-client'
+
+
+class _IamSigningCredentials:
+    """Credential wrapper that adds the Firebase Admin metrics header to IAM requests."""
+
+    def __init__(self, delegate):
+        self._delegate = delegate
+
+    def before_request(self, request, method, url, headers):
+        self._delegate.before_request(request, method, url, headers)
+        metrics_header = _http_client.METRICS_HEADERS[_METRICS_HEADER_KEY]
+        existing = headers.get(_METRICS_HEADER_KEY) or ''
+        if metrics_header not in existing:
+            headers[_METRICS_HEADER_KEY] = f'{metrics_header} {existing}'.strip()
+
+    def __getattr__(self, name):
+        return getattr(self._delegate, name)
+
 
 class _EmulatedSigner(google.auth.crypt.Signer):
     key_id = None
@@ -96,7 +115,7 @@ class _SigningProvider:
 
     @classmethod
     def from_iam(cls, request, google_cred, service_account):
-        signer = iam.Signer(request, google_cred, service_account)
+        signer = iam.Signer(request, _IamSigningCredentials(google_cred), service_account)
         return _SigningProvider(signer, service_account)
 
     @classmethod

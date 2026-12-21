@@ -16,10 +16,19 @@
 import io
 import json
 
+import pytest
 import requests
 
 from firebase_admin import _sseclient
 from tests import testutils
+
+
+def _response(status, payload=''):
+    response = requests.Response()
+    response.status_code = status
+    response.raw = io.BytesIO(payload.encode())
+    response.encoding = 'utf-8'
+    return response
 
 
 class MockSSEClientAdapter(testutils.MockAdapter):
@@ -72,6 +81,60 @@ class TestSSEClient:
         assert event_payload["data"] == "testevent"
         assert event_payload["path"] == "/"
         assert len(recorder) == 2
+
+    def test_reconnect_after_transient_failures(self, mocker):
+        client = self.init_sse('id: 42\ndata: first\n\n')
+        bad_gateway = _response(502)
+        unavailable = _response(503)
+        recovered = _response(200, 'data: second\n\n')
+        get = mocker.patch.object(client.session, 'get', side_effect=[
+            bad_gateway, requests.ConnectionError(), unavailable, recovered])
+
+        assert next(client).data == 'first'
+        assert next(client).data == 'second'
+        assert get.call_args.kwargs['headers']['Last-Event-ID'] == '42'
+        assert bad_gateway.raw.closed
+        assert unavailable.raw.closed
+
+    def test_reconnect_discards_incomplete_event(self, mocker):
+        client = self.init_sse('data: incomplete\n')
+        mocker.patch.object(client.session, 'get', return_value=_response(200, 'data: new\n\n'))
+        assert next(client).data == 'new'
+
+    @pytest.mark.parametrize('payload,status', [
+        ('', 403),
+        ('data: credential is no longer valid\n\n', 401),
+    ])
+    def test_reconnect_rejects_client_error(self, mocker, payload, status):
+        client = self.init_sse(payload)
+        denied = _response(status)
+        get = mocker.patch.object(client.session, 'get', side_effect=[denied])
+        with pytest.raises(requests.HTTPError) as error:
+            next(client)
+        assert error.value.response is denied
+        assert denied.raw.closed
+        get.assert_called_once()
+
+    def test_reconnect_propagates_ssl_error(self, mocker):
+        client = self.init_sse('')
+        get = mocker.patch.object(client.session, 'get', side_effect=[
+            requests.exceptions.SSLError(), _response(200, 'data: unexpected\n\n')])
+        with pytest.raises(requests.exceptions.SSLError):
+            next(client)
+        get.assert_called_once()
+
+    def test_close_during_reconnect(self, mocker):
+        client = self.init_sse('')
+        late = _response(200, 'data: too late\n\n')
+
+        def reconnect(*_args, **_kwargs):
+            client.close()
+            return late
+
+        mocker.patch.object(client.session, 'get', side_effect=reconnect)
+        with pytest.raises(StopIteration):
+            next(client)
+        assert late.raw.closed
 
     def test_large_event(self):
         data = 'a' * int(0.1 * 1024 * 1024)

@@ -34,6 +34,7 @@ from firebase_admin import credentials
 from firebase_admin import exceptions
 from firebase_admin import _http_client
 from firebase_admin import _token_gen
+from firebase_admin import _utils
 from tests import testutils
 
 
@@ -284,12 +285,62 @@ class TestCreateCustomToken:
         try:
             signature = base64.b64encode(b'test').decode()
             iam_resp = json.dumps({'signedBlob': signature})
-            _overwrite_iam_request(app, testutils.MockRequest(200, iam_resp))
+            request = testutils.MockRequest(200, iam_resp)
+            _overwrite_iam_request(app, request)
             custom_token = auth.create_custom_token(MOCK_UID, app=app).decode()
             assert custom_token.endswith('.' + signature.rstrip('='))
             self._verify_signer(custom_token, 'test-service-account')
+            assert len(request.log) == 1
+            expected_header = _utils.get_metrics_header() + ' mock-cred-metric-tag'
+            assert request.log[0][1]['headers']['x-goog-api-client'] == expected_header
         finally:
             firebase_admin.delete_app(app)
+
+    def test_sign_with_iam_refresh_keeps_metadata_headers_unmodified(self):
+        seen_refresh_requests = []
+
+        class _RefreshingGoogleCredential(testutils.MockGoogleCredential):
+            def refresh(self, request):
+                seen_refresh_requests.append(request)
+                request(
+                    url=_token_gen.METADATA_SERVICE_URL,
+                    headers={'Metadata-Flavor': 'Google'})
+                super().refresh(request)
+
+        class _RefreshingCredential(testutils.MockCredential):
+            def __init__(self):
+                super().__init__()
+                self._g_credential = _RefreshingGoogleCredential()
+
+        options = {'serviceAccountId': 'test-service-account', 'projectId': 'mock-project-id'}
+        app = firebase_admin.initialize_app(
+            _RefreshingCredential(), name='iam-signer-refresh-app', options=options)
+        try:
+            signature = base64.b64encode(b'test').decode()
+            request = testutils.MockRequest(200, json.dumps({'signedBlob': signature}))
+            _overwrite_iam_request(app, request)
+            custom_token = auth.create_custom_token(MOCK_UID, app=app).decode()
+            assert custom_token.endswith('.' + signature.rstrip('='))
+            assert seen_refresh_requests == [request]
+            assert len(request.log) == 2
+            assert request.log[0][1]['headers'] == {'Metadata-Flavor': 'Google'}
+            expected_header = _utils.get_metrics_header() + ' mock-cred-metric-tag'
+            assert request.log[1][1]['headers']['x-goog-api-client'] == expected_header
+        finally:
+            firebase_admin.delete_app(app)
+
+    def test_sign_with_iam_without_credential_metric_and_retry(self):
+        class _NoMetricGoogleCredential(testutils.MockGoogleCredential):
+            def _metric_header_for_usage(self):
+                return None
+
+        creds = _token_gen._IamSigningCredentials(_NoMetricGoogleCredential())
+        request = testutils.MockRequest(200, '{}')
+        headers = {'Content-Type': 'application/json'}
+        creds.before_request(request, 'POST', 'https://example.com', headers)
+        creds.before_request(request, 'POST', 'https://example.com', headers)
+        assert headers['Content-Type'] == 'application/json'
+        assert headers['x-goog-api-client'] == _utils.get_metrics_header()
 
     def test_sign_with_iam_error(self):
         options = {'serviceAccountId': 'test-service-account', 'projectId': 'mock-project-id'}
@@ -326,6 +377,8 @@ class TestCreateCustomToken:
             self._verify_signer(custom_token, 'discovered-service-account')
             assert len(request.log) == 2
             assert request.log[0][1]['headers'] == {'Metadata-Flavor': 'Google'}
+            expected_header = _utils.get_metrics_header() + ' mock-cred-metric-tag'
+            assert request.log[1][1]['headers']['x-goog-api-client'] == expected_header
         finally:
             firebase_admin.delete_app(app)
 

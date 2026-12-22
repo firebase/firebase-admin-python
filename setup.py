@@ -39,7 +39,7 @@ long_description = ('The Firebase Admin Python SDK enables server-side (backend)
 install_requires = [
     'cachecontrol>=0.14.4',
     'google-api-core[grpc] >= 2.44.0, < 3.0.0dev; platform.python_implementation != "PyPy"',
-    'google-cloud-firestore>=2.34.1; platform.python_implementation != "PyPy"',
+    'google-cloud-firestore>=2.34.3; platform.python_implementation != "PyPy"',
     'google-cloud-storage>=3.17.1',
     'pyjwt[crypto] >= 2.15.1',
     'cryptography >= 50.0.2',

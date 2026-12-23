@@ -37,22 +37,34 @@ _ALGORITHM_ES256 = 'ES256'
 def _get_fpnv_service(app):
     return _utils.get_app_service(app, _FPNV_ATTRIBUTE, _FpnvService)
 
-def verify_token(token: str, app: Optional[App] = None) -> PhoneNumberVerificationToken:
+def verify_token(
+    token: str,
+    app: Optional[App] = None,
+    accept_test_tokens: bool = False,
+) -> PhoneNumberVerificationToken:
     """Verifies a Firebase Phone Number Verification token.
+
+    By default, tokens issued in test mode (containing ``"test_number": true``) are rejected
+    unless ``accept_test_tokens`` is set to ``True``.
 
     Args:
         token: A string containing the Firebase Phone Number Verification JWT.
         app: An App instance (optional).
+        accept_test_tokens: Whether to accept test-mode tokens (``"test_number": true``).
+            Defaults to ``False``. Enable only during development and testing.
 
     Returns:
         PhoneNumberVerificationToken: The verified token claims.
 
     Raises:
-        ValueError: If the token is not a string or is empty.
+        ValueError: If the token is not a non-empty string, or if ``accept_test_tokens`` is not
+            a boolean.
         InvalidTokenError: If the token is invalid or malformed.
         ExpiredTokenError: If the token has expired.
+        TestTokenRejectedError: If the token is a test-mode token and ``accept_test_tokens`` is
+            ``False``.
     """
-    return _get_fpnv_service(app).verify_token(token)
+    return _get_fpnv_service(app).verify_token(token, accept_test_tokens=accept_test_tokens)
 
 
 class PhoneNumberVerificationToken(dict):
@@ -65,6 +77,7 @@ class PhoneNumberVerificationToken(dict):
     def __init__(self, claims):
         super().__init__(claims)
         self['phone_number'] = claims.get('sub')
+        self['test_number'] = bool(claims.get('test_number', False))
 
     @property
     def phone_number(self) -> str:
@@ -99,6 +112,11 @@ class PhoneNumberVerificationToken(dict):
         return self.get('sub')
 
     @property
+    def test_number(self) -> bool:
+        """Returns whether the token was issued in test mode (``"test_number": true``)."""
+        return bool(self.get('test_number', False))
+
+    @property
     def claims(self):
         """Returns the entire map of claims."""
         return self
@@ -118,23 +136,34 @@ class _FpnvService:
 
         self._verifier = _FpnvTokenVerifier(self._project_id)
 
-    def verify_token(self, token) -> PhoneNumberVerificationToken:
+    def verify_token(
+        self,
+        token: str,
+        accept_test_tokens: bool = False,
+    ) -> PhoneNumberVerificationToken:
         """Verifies a Firebase Phone Number Verification token.
 
         Verifies the signature, expiration, and claims of the token.
 
         Args:
             token: A string containing the Firebase Phone Number Verification JWT.
+            accept_test_tokens: Whether to accept test-mode tokens (``"test_number": true``).
+                Defaults to ``False``.
 
         Returns:
             PhoneNumberVerificationToken: The verified token claims.
 
         Raises:
-            ValueError: If the token is not a string or is empty.
+            ValueError: If the token is not a non-empty string, or if ``accept_test_tokens`` is
+                not a boolean.
             InvalidTokenError: If the token is invalid or malformed.
             ExpiredTokenError: If the token has expired.
+            TestTokenRejectedError: If the token is a test-mode token and ``accept_test_tokens``
+                is ``False``.
         """
-        return PhoneNumberVerificationToken(self._verifier.verify(token))
+        return PhoneNumberVerificationToken(
+            self._verifier.verify(token, accept_test_tokens=accept_test_tokens)
+        )
 
 
 class _FpnvTokenVerifier:
@@ -146,9 +175,10 @@ class _FpnvTokenVerifier:
         self._project_id = project_id
         self._jwks_client = PyJWKClient(_FPNV_JWKS_URL, lifespan=21600)
 
-    def verify(self, token) -> Dict[str, Any]:
+    def verify(self, token: str, accept_test_tokens: bool = False) -> Dict[str, Any]:
         """Verifies the given Firebase Phone Number Verification token."""
         _Validators.check_string("Firebase Phone Number Verification check token", token)
+        _Validators.check_boolean('accept_test_tokens', accept_test_tokens)
         try:
             self._validate_headers(jwt.get_unverified_header(token))
             signing_key = self._jwks_client.get_signing_key_from_jwt(token)
@@ -159,6 +189,13 @@ class _FpnvTokenVerifier:
                 cause=exception,
                 http_response=getattr(exception, 'http_response', None)
             ) from exception
+
+        if claims.get('test_number') and not accept_test_tokens:
+            raise TestTokenRejectedError(
+                'Firebase Phone Number Verification token is a test token. '
+                'To accept test tokens during development, pass accept_test_tokens=True '
+                'to verify_token().'
+            )
 
         return claims
 
@@ -236,6 +273,12 @@ class _Validators:
         if not isinstance(value, str) or not value:
             raise ValueError(f'{label} must be a non-empty string.')
 
+    @classmethod
+    def check_boolean(cls, label: str, value: Any):
+        """Checks if the given value is a boolean."""
+        if not isinstance(value, bool):
+            raise ValueError(f'{label} must be a boolean.')
+
 # Firebase Phone Number Verification Errors
 class InvalidTokenError(exceptions.InvalidArgumentError):
     """Raised when a Firebase Phone Number Verification token is invalid."""
@@ -245,6 +288,16 @@ class InvalidTokenError(exceptions.InvalidArgumentError):
 
 class ExpiredTokenError(InvalidTokenError):
     """Raised when a Firebase Phone Number Verification token is expired."""
+
+    def __init__(self, message, cause=None, http_response=None):
+        InvalidTokenError.__init__(self, message, cause, http_response)
+
+class TestTokenRejectedError(InvalidTokenError):
+    """Raised when a test-mode token ("test_number": true) is rejected.
+
+    Test-mode tokens are rejected unless ``accept_test_tokens=True`` is passed to
+    ``verify_token()``.
+    """
 
     def __init__(self, message, cause=None, http_response=None):
         InvalidTokenError.__init__(self, message, cause, http_response)

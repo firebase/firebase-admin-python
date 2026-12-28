@@ -32,8 +32,19 @@ from firebase_admin import _utils
 
 _PROJECT_MANAGEMENT_ATTRIBUTE = '_project_management'
 _APP_ID_RE = re.compile(r'^[a-zA-Z0-9._~:-]+\Z')
-_SHA_CERT_NAME_RE = re.compile(
-    r'^projects/[a-zA-Z0-9._~:-]+/androidApps/[a-zA-Z0-9._~:-]+/sha/[a-zA-Z0-9._~-]+\Z')
+_SAFE_SEGMENT_RE = re.compile(r'^[a-zA-Z0-9._~-]+\Z')
+
+
+def _validate_sha_cert_name(name):
+    if not isinstance(name, str) or not name:
+        raise ValueError(f'Invalid SHA certificate resource name: {name!r}')
+    parts = name.split('/')
+    if (len(parts) != 6 or parts[0] != 'projects' or parts[2] != 'androidApps' or
+            parts[4] != 'sha' or
+            parts[1].endswith('.') or not _APP_ID_RE.match(parts[1]) or
+            parts[3].endswith('.') or not _APP_ID_RE.match(parts[3]) or
+            parts[5].endswith('.') or not _SAFE_SEGMENT_RE.match(parts[5])):
+        raise ValueError(f'Invalid SHA certificate resource name: {name!r}')
 
 
 def _validate_and_encode_app_id(app_id):
@@ -662,8 +673,7 @@ class _ProjectManagementService:
 
     def delete_sha_certificate(self, certificate_to_delete):
         name = _check_not_none(certificate_to_delete, 'certificate_to_delete').name
-        if not isinstance(name, str) or not _SHA_CERT_NAME_RE.match(name):
-            raise ValueError(f'Invalid SHA certificate resource name: {name!r}')
+        _validate_sha_cert_name(name)
         path = f'/v1beta1/{name}'
         self._make_request('delete', path)
 

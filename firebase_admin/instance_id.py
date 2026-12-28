@@ -86,6 +86,8 @@ class _InstanceIdService:
             raise ValueError('Instance ID must be a non-empty string.')
         if not _auth_utils.is_safe_url_segment(instance_id):
             raise ValueError('Instance ID must be a valid URL path segment.')
+        if not _auth_utils.is_safe_url_segment(self._project_id):
+            raise ValueError('Project ID must be a valid URL path segment.')
         encoded_project_id = parse.quote(self._project_id, safe='')
         encoded_instance_id = parse.quote(instance_id, safe='')
         path = f'project/{encoded_project_id}/instanceId/{encoded_instance_id}'

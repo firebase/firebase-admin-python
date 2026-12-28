@@ -229,6 +229,10 @@ class TaskQueue:
             ValueError: If the input arguments are invalid.
         """
         _Validators.check_non_empty_string('task_id', task_id)
+        if not _Validators.is_task_id(task_id):
+            raise ValueError(
+                'task_id can contain only letters ([A-Za-z]), numbers ([0-9]), hyphens (-)'
+                ', or underscores (_). The maximum length is 500 characters.')
         emulator_url = self._get_emulator_url(self._resource)
         if emulator_url:
             service_url = emulator_url + f'/{task_id}'

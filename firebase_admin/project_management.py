@@ -20,6 +20,7 @@ This module enables management of resources in Firebase projects, such as Androi
 import base64
 import re
 import time
+from urllib import parse
 
 import requests
 
@@ -30,6 +31,27 @@ from firebase_admin import _utils
 
 
 _PROJECT_MANAGEMENT_ATTRIBUTE = '_project_management'
+_APP_ID_RE = re.compile(r'^[a-zA-Z0-9._~:-]+\Z')
+_SAFE_SEGMENT_RE = re.compile(r'^[a-zA-Z0-9._~-]+\Z')
+
+
+def _validate_sha_cert_name(name):
+    if not isinstance(name, str) or not name:
+        raise ValueError(f'Invalid SHA certificate resource name: {name!r}')
+    parts = name.split('/')
+    if (len(parts) != 6 or parts[0] != 'projects' or parts[2] != 'androidApps' or
+            parts[4] != 'sha' or
+            parts[1].endswith('.') or not _APP_ID_RE.match(parts[1]) or
+            parts[3].endswith('.') or not _APP_ID_RE.match(parts[3]) or
+            parts[5].endswith('.') or not _SAFE_SEGMENT_RE.match(parts[5])):
+        raise ValueError(f'Invalid SHA certificate resource name: {name!r}')
+
+
+def _validate_and_encode_app_id(app_id):
+    _check_is_nonempty_string(app_id, 'app_id')
+    if app_id.endswith('.') or not _APP_ID_RE.match(app_id):
+        raise ValueError(f'Invalid app_id: {app_id!r}. Must be a valid URL path segment.')
+    return parse.quote(app_id, safe=':')
 
 
 def _get_project_management_service(app):
@@ -502,7 +524,8 @@ class _ProjectManagementService:
     def _get_app_metadata(self, platform_resource_name, identifier_name, metadata_class, app_id):
         """Retrieves detailed information about an Android or iOS app."""
         _check_is_nonempty_string(app_id, 'app_id')
-        path = f'/v1beta1/projects/-/{platform_resource_name}/{app_id}'
+        safe_app_id = _validate_and_encode_app_id(app_id)
+        path = f'/v1beta1/projects/-/{platform_resource_name}/{safe_app_id}'
         response = self._make_request('get', path)
         return metadata_class(
             response[identifier_name],
@@ -525,7 +548,8 @@ class _ProjectManagementService:
 
     def _set_display_name(self, app_id, new_display_name, platform_resource_name):
         """Sets the display name of an Android or iOS app."""
-        path = f'/v1beta1/projects/-/{platform_resource_name}/{app_id}?updateMask=displayName'
+        safe_app_id = _validate_and_encode_app_id(app_id)
+        path = f'/v1beta1/projects/-/{platform_resource_name}/{safe_app_id}?updateMask=displayName'
         request_body = {'displayName': new_display_name}
         self._make_request('patch', path, json=request_body)
 
@@ -625,20 +649,23 @@ class _ProjectManagementService:
             platform_resource_name=_ProjectManagementService.IOS_APPS_RESOURCE_NAME, app_id=app_id)
 
     def _get_app_config(self, platform_resource_name, app_id):
-        path = f'/v1beta1/projects/-/{platform_resource_name}/{app_id}/config'
+        safe_app_id = _validate_and_encode_app_id(app_id)
+        path = f'/v1beta1/projects/-/{platform_resource_name}/{safe_app_id}/config'
         response = self._make_request('get', path)
         # In Python 2.7, the base64 module works with strings, while in Python 3, it works with
         # bytes objects. This line works in both versions.
         return base64.standard_b64decode(response['configFileContents']).decode(encoding='utf-8')
 
     def get_sha_certificates(self, app_id):
-        path = f'/v1beta1/projects/-/androidApps/{app_id}/sha'
+        safe_app_id = _validate_and_encode_app_id(app_id)
+        path = f'/v1beta1/projects/-/androidApps/{safe_app_id}/sha'
         response = self._make_request('get', path)
         cert_list = response.get('certificates') or []
         return [SHACertificate(sha_hash=cert['shaHash'], name=cert['name']) for cert in cert_list]
 
     def add_sha_certificate(self, app_id, certificate_to_add):
-        path = f'/v1beta1/projects/-/androidApps/{app_id}/sha'
+        safe_app_id = _validate_and_encode_app_id(app_id)
+        path = f'/v1beta1/projects/-/androidApps/{safe_app_id}/sha'
         sha_hash = _check_not_none(certificate_to_add, 'certificate_to_add').sha_hash
         cert_type = certificate_to_add.cert_type
         request_body = {'shaHash': sha_hash, 'certType': cert_type}
@@ -646,6 +673,7 @@ class _ProjectManagementService:
 
     def delete_sha_certificate(self, certificate_to_delete):
         name = _check_not_none(certificate_to_delete, 'certificate_to_delete').name
+        _validate_sha_cert_name(name)
         path = f'/v1beta1/{name}'
         self._make_request('delete', path)
 

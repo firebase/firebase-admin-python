@@ -17,8 +17,11 @@
 This module enables deleting instance IDs associated with Firebase projects.
 """
 
+from urllib import parse
+
 import requests
 
+from firebase_admin import _auth_utils
 from firebase_admin import _http_client
 from firebase_admin import _utils
 
@@ -81,7 +84,13 @@ class _InstanceIdService:
     def delete_instance_id(self, instance_id):
         if not isinstance(instance_id, str) or not instance_id:
             raise ValueError('Instance ID must be a non-empty string.')
-        path = f'project/{self._project_id}/instanceId/{instance_id}'
+        if not _auth_utils.is_safe_url_segment(instance_id):
+            raise ValueError('Instance ID must be a valid URL path segment.')
+        if not all(_auth_utils.is_safe_url_segment(part) for part in self._project_id.split(':')):
+            raise ValueError('Project ID must be a valid URL path segment.')
+        encoded_project_id = parse.quote(self._project_id, safe=':')
+        encoded_instance_id = parse.quote(instance_id, safe='')
+        path = f'project/{encoded_project_id}/instanceId/{encoded_instance_id}'
         try:
             self._client.request('delete', path)
         except requests.exceptions.RequestException as error:

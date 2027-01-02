@@ -710,11 +710,21 @@ class _SortEntry:
 
     @classmethod
     def _extract_child(cls, value, path):
+        """Returns the value at a child path, or None if it is missing."""
         segments = path.split('/')
         current = value
         for segment in segments:
             if isinstance(current, dict):
                 current = current.get(segment)
+            elif isinstance(current, list):
+                try:
+                    index = int(segment)
+                    # An array's child keys are exactly "0", "1", ... (not "01" or "-1").
+                    if index < 0 or str(index) != segment:
+                        return None
+                    current = current[index]
+                except (ValueError, IndexError):
+                    return None
             else:
                 return None
         return current

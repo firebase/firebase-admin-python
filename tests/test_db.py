@@ -265,6 +265,26 @@ class TestReference:
         self._assert_request(
             recorder[0], 'GET', 'https://test.firebaseio.com/test.json?' + query_str)
 
+    def test_order_by_child_inside_array(self):
+        ref = db.reference('/test')
+        self.instrument(ref, json.dumps({
+            'high': {'scores': [0, {'rank': 9}]},
+            'low': {'scores': [0, {'rank': 2}]},
+            'middle': {'scores': {'1': {'rank': 5}, 'other': 0}},
+            'missing': {'scores': [0]},
+        }))
+        assert list(ref.order_by_child('scores/1/rank').get()) == [
+            'missing', 'low', 'middle', 'high']
+
+    @pytest.mark.parametrize('key', ['01', '-1', 'name'])
+    def test_order_by_child_with_non_index_array_key(self, key):
+        ref = db.reference('/test')
+        self.instrument(ref, json.dumps({
+            'object': {'scores': {key: 1}},
+            'array': {'scores': [8, 9]},
+        }))
+        assert list(ref.order_by_child(f'scores/{key}').get()) == ['array', 'object']
+
     @pytest.mark.parametrize('data', valid_values)
     def test_limit_query(self, data):
         ref = db.reference('/test')
